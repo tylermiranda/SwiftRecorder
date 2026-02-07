@@ -35,6 +35,8 @@ final class ScreenCaptureService: NSObject {
         case noDisplaysFound
         case displayNotFound(CGDirectDisplayID)
         case shareableContentUnavailable
+        case invalidRegion(CGRect)
+        case regionOutOfBounds(CGRect, CGRect)
 
         var errorDescription: String? {
             switch self {
@@ -56,6 +58,10 @@ final class ScreenCaptureService: NSObject {
                 return "Display with ID \(displayID) was not found"
             case .shareableContentUnavailable:
                 return "Screen capture content is unavailable. Please check screen recording permissions."
+            case .invalidRegion(let region):
+                return "Invalid capture region: \(region). Region must have positive width and height."
+            case .regionOutOfBounds(let region, let bounds):
+                return "Capture region \(region) is outside display bounds \(bounds)."
             }
         }
     }
@@ -191,6 +197,54 @@ final class ScreenCaptureService: NSObject {
         return displayInfo
     }
 
+    /// Validate a capture region for the specified display
+    /// - Parameters:
+    ///   - region: The region to validate
+    ///   - displayID: The display ID to validate against (0 for main display)
+    ///   - clampToBounds: If true, returns a clamped region; if false, throws error for out-of-bounds regions
+    /// - Returns: A valid capture region
+    /// - Throws: CaptureError if the region is invalid
+    func validateCaptureRegion(_ region: CGRect, for displayID: CGDirectDisplayID = 0, clampToBounds: Bool = false) async throws -> CGRect {
+        return try await getValidatedRegion(region, for: displayID, clampToBounds: clampToBounds)
+    }
+
+    /// Get display bounds for the specified display
+    /// - Parameter displayID: The display ID (0 for main display)
+    /// - Returns: The CGRect bounds of the display
+    /// - Throws: CaptureError if the display is not found
+    func getDisplayBounds(for displayID: CGDirectDisplayID = 0) async throws -> CGRect {
+        let targetDisplayID = displayID == 0 ? CGMainDisplayID() : displayID
+
+        return try await fetchDisplayBounds(for: targetDisplayID)
+    }
+
+    /// Create a region with normalized coordinates
+    /// - Parameters:
+    ///   - x: X coordinate (can be relative to screen width)
+    ///   - y: Y coordinate (can be relative to screen height)
+    ///   - width: Width (can be relative to screen width)
+    ///   - height: Height (can be relative to screen height)
+    ///   - displayID: The display ID (0 for main display)
+    ///   - relative: If true, coordinates are treated as relative (0.0-1.0)
+    /// - Returns: A CGRect with absolute coordinates
+    /// - Throws: CaptureError if the display is not found or region is invalid
+    func createRegion(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, for displayID: CGDirectDisplayID = 0, relative: Bool = false) async throws -> CGRect {
+        let bounds = try await getDisplayBounds(for: displayID)
+
+        if relative {
+            // Convert relative coordinates (0.0-1.0) to absolute
+            return CGRect(
+                x: bounds.origin.x + x * bounds.width,
+                y: bounds.origin.y + y * bounds.height,
+                width: width * bounds.width,
+                height: height * bounds.height
+            )
+        } else {
+            // Use absolute coordinates directly
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
+    }
+
     /// Start screen capture with the given configuration
     /// - Parameter config: Recording configuration including region, frame rate, and display
     func startCapture(with config: RecordingConfig) async throws {
@@ -255,8 +309,16 @@ final class ScreenCaptureService: NSObject {
 
         // Set capture region and dimensions
         if let region = config.region {
+            // Validate the region
+            guard region.width > 0 && region.height > 0 else {
+                throw CaptureError.invalidRegion(region)
+            }
+
+            // Set source and destination rectangles for the region
+            // sourceRect defines which portion of the screen to capture
+            // destinationRect defines where that portion appears in the output buffer
             streamConfig.sourceRect = region
-            streamConfig.destinationRect = region
+            streamConfig.destinationRect = CGRect(x: 0, y: 0, width: region.width, height: region.height)
             streamConfig.width = Int(region.width)
             streamConfig.height = Int(region.height)
             streamConfig.scalesToFit = false
@@ -297,6 +359,103 @@ final class ScreenCaptureService: NSObject {
             return CGMainDisplayID()
         }
         return displayID
+    }
+
+    /// Get the bounds for a display (internal helper without default parameter)
+    /// - Parameter displayID: The display ID
+    /// - Returns: The CGRect bounds of the display
+    /// - Throws: CaptureError if the display is not found
+    private func fetchDisplayBounds(for displayID: CGDirectDisplayID) async throws -> CGRect {
+        // Verify the display exists
+        let displayInfo = try await getDisplayInfo(displayID: displayID)
+
+        return CGDisplayBounds(displayID)
+    }
+
+    /// Validate that a region is valid (positive width and height)
+    /// - Parameter region: The region to validate
+    /// - Throws: CaptureError.invalidRegion if the region is invalid
+    private func validateRegion(_ region: CGRect) throws {
+        guard region.width > 0 && region.height > 0 else {
+            throw CaptureError.invalidRegion(region)
+        }
+    }
+
+    /// Validate that a region is within display bounds
+    /// - Parameters:
+    ///   - region: The region to validate
+    ///   - bounds: The display bounds
+    /// - Throws: CaptureError.regionOutOfBounds if the region extends beyond bounds
+    private func validateRegionBounds(_ region: CGRect, within bounds: CGRect) throws {
+        let normalizedRegion = CGRect(
+            x: region.origin.x,
+            y: region.origin.y,
+            width: region.width,
+            height: region.height
+        )
+
+        guard bounds.contains(normalizedRegion) else {
+            throw CaptureError.regionOutOfBounds(region, bounds)
+        }
+    }
+
+    /// Clamp a region to fit within display bounds
+    /// - Parameters:
+    ///   - region: The region to clamp
+    ///   - bounds: The display bounds
+    /// - Returns: A new CGRect that is clamped to fit within bounds
+    private func clampRegion(_ region: CGRect, to bounds: CGRect) -> CGRect {
+        var clamped = region
+
+        // Clamp x position
+        if clamped.minX < bounds.minX {
+            clamped.origin.x = bounds.minX
+        } else if clamped.maxX > bounds.maxX {
+            clamped.origin.x = bounds.maxX - clamped.width
+        }
+
+        // Clamp y position
+        if clamped.minY < bounds.minY {
+            clamped.origin.y = bounds.minY
+        } else if clamped.maxY > bounds.maxY {
+            clamped.origin.y = bounds.maxY - clamped.height
+        }
+
+        // Clamp width if it exceeds bounds
+        if clamped.width > bounds.width {
+            clamped.size.width = bounds.width
+        }
+
+        // Clamp height if it exceeds bounds
+        if clamped.height > bounds.height {
+            clamped.size.height = bounds.height
+        }
+
+        return clamped
+    }
+
+    /// Get a normalized region for capture, ensuring it's valid and within bounds
+    /// - Parameters:
+    ///   - region: The desired capture region
+    ///   - displayID: The display ID
+    ///   - clampToBounds: If true, clamp region to bounds; if false, throw error for out-of-bounds regions
+    /// - Returns: A validated and optionally clamped CGRect
+    /// - Throws: CaptureError if the region is invalid or out of bounds
+    private func getValidatedRegion(_ region: CGRect, for displayID: CGDirectDisplayID, clampToBounds: Bool = false) async throws -> CGRect {
+        // Validate basic region properties
+        try validateRegion(region)
+
+        // Get display bounds
+        let targetDisplayID = displayID == 0 ? CGMainDisplayID() : displayID
+        let bounds = try await fetchDisplayBounds(for: targetDisplayID)
+
+        // Check bounds
+        if clampToBounds {
+            return clampRegion(region, to: bounds)
+        } else {
+            try validateRegionBounds(region, within: bounds)
+            return region
+        }
     }
 
     /// Setup the SCStream with delegate and output handler
