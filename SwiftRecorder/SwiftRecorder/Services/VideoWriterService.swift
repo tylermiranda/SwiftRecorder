@@ -71,6 +71,7 @@ final class VideoWriterService {
     private var currentSettings: VideoSettings?
     private var sessionStartTime: Date?
     private var frameCount: Int = 0
+    private var frameRate: Double = 30.0
 
     /// Queue for processing sample buffers
     private let processingQueue = DispatchQueue(label: "com.swiftrecorder.videowriter")
@@ -93,8 +94,9 @@ final class VideoWriterService {
     /// - Parameters:
     ///   - fileURL: The URL where the video file will be written
     ///   - settings: The video encoding settings
+    ///   - frameRate: The frame rate for the recording (fps)
     /// - Throws: WriterError if setup fails
-    func startWriting(to fileURL: URL, settings: VideoSettings) async throws {
+    func startWriting(to fileURL: URL, settings: VideoSettings, frameRate: Double = 30.0) async throws {
         switch state {
         case .idle, .error:
             break
@@ -113,6 +115,7 @@ final class VideoWriterService {
             currentFileURL = fileURL
             sessionStartTime = Date()
             frameCount = 0
+            self.frameRate = frameRate
 
             // Setup asset writer
             try await setupAssetWriter(at: fileURL, settings: settings)
@@ -274,6 +277,9 @@ final class VideoWriterService {
             throw WriterError.sessionNotStarted
         }
 
+        // Add metadata before finalizing
+        addMetadata(to: writer)
+
         // Mark input as finished
         assetWriterInput?.markAsFinished()
 
@@ -301,11 +307,49 @@ final class VideoWriterService {
         currentSettings = nil
         sessionStartTime = nil
         frameCount = 0
+        frameRate = 30.0
     }
 
     /// Update state and notify observers
     private func updateState(_ newState: WriterState) {
         state = newState
         onStateChanged?(newState)
+    }
+
+    /// Add metadata to the asset writer
+    /// - Parameter writer: The AVAssetWriter to add metadata to
+    private func addMetadata(to writer: AVAssetWriter) {
+        var metadataItems: [AVMutableMetadataItem] = []
+
+        // Add creation date metadata
+        if let creationDate = sessionStartTime {
+            let creationDateItem = AVMutableMetadataItem()
+            creationDateItem.key = AVMetadataKey.quickTimeMetadataKeyCreationDate as NSString
+            creationDateItem.keySpace = .quickTimeMetadata
+            creationDateItem.value = creationDate as NSDate
+            metadataItems.append(creationDateItem)
+        }
+
+        // Calculate duration and add as metadata
+        if let startTime = sessionStartTime {
+            let duration = Date().timeIntervalSince(startTime)
+
+            // Use a custom metadata key for duration information
+            let durationItem = AVMutableMetadataItem()
+            durationItem.key = "com.swiftrecorder.duration" as NSString
+            durationItem.keySpace = .quickTimeMetadata
+            durationItem.value = "Duration: \(Int(duration))s" as NSString
+            metadataItems.append(durationItem)
+        }
+
+        // Add frame rate metadata using custom key
+        let frameRateItem = AVMutableMetadataItem()
+        frameRateItem.key = "com.swiftrecorder.framerate" as NSString
+        frameRateItem.keySpace = .quickTimeMetadata
+        frameRateItem.value = "\(Int(frameRate))" as NSString
+        metadataItems.append(frameRateItem)
+
+        // Set metadata on writer
+        writer.metadata = metadataItems
     }
 }
