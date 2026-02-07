@@ -48,8 +48,29 @@ final class ThumbnailGenerator {
 
             // Check if thumbnail already exists and is up to date
             if FileManager.default.fileExists(atPath: thumbnailURL.path) {
-                continuation.resume(returning: thumbnailURL.path)
-                return
+                // Compare modification dates to determine if regeneration is needed
+                do {
+                    let sourceAttributes = try FileManager.default.attributesOfItem(atPath: sourceURL.path)
+                    let thumbnailAttributes = try FileManager.default.attributesOfItem(atPath: thumbnailURL.path)
+
+                    if let sourceModDate = sourceAttributes[.modificationDate] as? Date,
+                       let thumbnailModDate = thumbnailAttributes[.modificationDate] as? Date {
+                        // If thumbnail is newer than or equal to source, use cached version
+                        if thumbnailModDate >= sourceModDate {
+                            continuation.resume(returning: thumbnailURL.path)
+                            return
+                        }
+                        // Otherwise, source is newer - continue to regenerate
+                    } else {
+                        // If we can't get modification dates, use existing thumbnail
+                        continuation.resume(returning: thumbnailURL.path)
+                        return
+                    }
+                } catch {
+                    // If we can't read attributes, use existing thumbnail
+                    continuation.resume(returning: thumbnailURL.path)
+                    return
+                }
             }
 
             // Load and process the image on a background thread
