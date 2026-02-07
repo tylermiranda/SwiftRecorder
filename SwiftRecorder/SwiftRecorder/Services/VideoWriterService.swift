@@ -173,6 +173,50 @@ final class VideoWriterService {
         return frameCount
     }
 
+    /// Write a sample buffer to the asset writer
+    /// - Parameter sampleBuffer: The CMSampleBuffer to write
+    /// - Throws: WriterError if writing fails
+    func writeSampleBuffer(_ sampleBuffer: CMSampleBuffer) throws {
+        switch state {
+        case .writing:
+            break
+        default:
+            throw WriterError.notWriting
+        }
+
+        // Validate sample buffer
+        guard CMSampleBufferIsValid(sampleBuffer) else {
+            throw WriterError.invalidSampleBuffer
+        }
+
+        guard let writerInput = assetWriterInput else {
+            throw WriterError.sessionNotFound
+        }
+
+        // Append sample buffer to the writer input
+        // This must be done on the writer input's queue
+        processingQueue.async { [weak self] in
+            guard let self = self else { return }
+
+            if writerInput.isReadyForMoreMediaData {
+                do {
+                    try writerInput.append(sampleBuffer)
+                    // Update frame count on main actor
+                    Task { @MainActor in
+                        self.frameCount += 1
+                    }
+                } catch {
+                    // Report append error
+                    Task { @MainActor in
+                        let writerError = WriterError.writerSetupFailed(error)
+                        self.updateState(.error(writerError))
+                        self.onError?(writerError)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Private Methods
 
     /// Setup the AVAssetWriter with video input
