@@ -161,6 +161,12 @@ final class RecordingViewModel {
         updateState(.idle)
     }
 
+    /// Update the recording configuration
+    /// - Parameter config: The new recording configuration
+    func updateConfig(_ config: RecordingConfig) {
+        self.config = config
+    }
+
     // MARK: - Private Methods
 
     /// Setup callbacks for the recording manager

@@ -4,22 +4,22 @@
   "state": "building",
   "subtasks": {
     "completed": 24,
-    "total": 29,
-    "in_progress": 0,
+    "total": 27,
+    "in_progress": 1,
     "failed": 0
   },
   "phase": {
     "current": "Integration & Testing",
-    "id": "subtask-6-2",
+    "id": null,
     "total": 5
   },
   "workers": {
-    "active": 1,
+    "active": 0,
     "max": 1
   },
   "session": {
     "number": 26,
-    "started_at": "2026-02-07T11:09:00.000000"
+    "started_at": "2026-02-07T10:00:24.777349"
   },
-  "last_update": "2026-02-07T19:09:00.000000"
+  "last_update": "2026-02-07T11:11:30.615498"
 }

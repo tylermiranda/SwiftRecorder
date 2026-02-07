@@ -9,6 +9,7 @@ import SwiftUI
 
 struct RecordingControlsView: View {
     @State private var viewModel: RecordingViewModel
+    @State private var showRegionSelection: Bool = false
 
     init(viewModel: RecordingViewModel) {
         self._viewModel = State(initialValue: viewModel)
@@ -19,10 +20,17 @@ struct RecordingControlsView: View {
             // Recording indicator
             recordingIndicator
 
+            // Recording mode and configuration
+            configurationSection
+
             // Control buttons
             controlButtons
         }
         .padding()
+        .sheet(isPresented: $showRegionSelection) {
+            RegionSelectionView(config: bindingConfig)
+                .frame(width: 500, height: 500)
+        }
     }
 
     private var recordingIndicator: some View {
@@ -37,6 +45,55 @@ struct RecordingControlsView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var configurationSection: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("Recording Mode:")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                Picker("", selection: Binding(
+                    get: { viewModel.config.region },
+                    set: { newRegion in
+                        var updatedConfig = viewModel.config
+                        updatedConfig.region = newRegion
+                        viewModel.updateConfig(updatedConfig)
+                    }
+                )) {
+                    Text("Fullscreen").tag(nil as CGRect?)
+                    Text("Custom Region").tag(CGRect.zero as CGRect?)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 200)
+
+                if viewModel.config.region != nil {
+                    Button(action: { showRegionSelection = true }) {
+                        Label("Configure Region", systemImage: "slider.horizontal.3")
+                            .font(.caption)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.blue.opacity(0.1))
+                            .foregroundStyle(.blue)
+                            .cornerRadius(6)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            // Current region info
+            if let region = viewModel.config.region, region.width > 0 {
+                HStack {
+                    Image(systemName: "rectangle.on.rectangle")
+                        .foregroundStyle(.secondary)
+                    Text("Custom Region: \(Int(region.width))×\(Int(region.height)) at (\(Int(region.origin.x)), \(Int(region.origin.y)))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 8)
     }
 
     private var controlButtons: some View {
@@ -144,6 +201,16 @@ struct RecordingControlsView: View {
         case .error(let message):
             return "Error: \(message)"
         }
+    }
+
+    // Binding helper for RegionSelectionView
+    private var bindingConfig: Binding<RecordingConfig> {
+        Binding(
+            get: { viewModel.config },
+            set: { newConfig in
+                viewModel.updateConfig(newConfig)
+            }
+        )
     }
 }
 
