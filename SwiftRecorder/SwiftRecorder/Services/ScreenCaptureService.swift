@@ -9,6 +9,7 @@ import Foundation
 import ScreenCaptureKit
 import CoreMedia
 import CoreGraphics
+import AppKit
 
 /// Service for managing screen capture using ScreenCaptureKit
 @MainActor
@@ -31,6 +32,9 @@ final class ScreenCaptureService: NSObject {
         case permissionDenied
         case invalidConfiguration
         case streamSetupFailed(Error)
+        case noDisplaysFound
+        case displayNotFound(CGDirectDisplayID)
+        case shareableContentUnavailable
 
         var errorDescription: String? {
             switch self {
@@ -46,7 +50,41 @@ final class ScreenCaptureService: NSObject {
                 return "Invalid recording configuration"
             case .streamSetupFailed(let error):
                 return "Failed to setup stream: \(error.localizedDescription)"
+            case .noDisplaysFound:
+                return "No displays were found for screen capture"
+            case .displayNotFound(let displayID):
+                return "Display with ID \(displayID) was not found"
+            case .shareableContentUnavailable:
+                return "Screen capture content is unavailable. Please check screen recording permissions."
             }
+        }
+    }
+
+    /// Information about a discoverable display
+    struct DisplayInfo {
+        let displayID: CGDirectDisplayID
+        let name: String
+        let width: Int
+        let height: Int
+        let isMain: Bool
+
+        var description: String {
+            "\(name) (\(width)x\(height))\(isMain ? " - Main" : "")"
+        }
+    }
+
+    /// Information about a discoverable window
+    struct WindowInfo {
+        let windowID: CGWindowID
+        let applicationName: String
+        let windowTitle: String?
+        let frame: CGRect
+
+        var description: String {
+            if let title = windowTitle, !title.isEmpty {
+                return "\(applicationName) - \(title)"
+            }
+            return applicationName
         }
     }
 
@@ -78,6 +116,80 @@ final class ScreenCaptureService: NSObject {
     }
 
     // MARK: - Public Methods
+
+    /// Discover all available displays for screen capture
+    /// - Returns: Array of DisplayInfo containing display metadata
+    /// - Throws: CaptureError if no displays are found or shareable content is unavailable
+    func discoverDisplays() async throws -> [DisplayInfo] {
+        let shareableContent = try await getShareableContent()
+        let displays = shareableContent.displays
+
+        guard !displays.isEmpty else {
+            throw CaptureError.noDisplaysFound
+        }
+
+        let mainDisplayID = CGMainDisplayID()
+
+        return displays.map { display in
+            DisplayInfo(
+                displayID: display.displayID,
+                name: displayName(for: display),
+                width: display.width,
+                height: display.height,
+                isMain: display.displayID == mainDisplayID
+            )
+        }
+    }
+
+    /// Discover all available windows for screen capture
+    /// - Returns: Array of WindowInfo containing window metadata
+    /// - Throws: CaptureError if shareable content is unavailable
+    func discoverWindows() async throws -> [WindowInfo] {
+        let shareableContent = try await getShareableContent()
+        let windows = shareableContent.windows
+
+        var windowInfos: [WindowInfo] = []
+
+        for window in windows {
+            // Get the owning application if available
+            if let owningApplication = window.owningApplication {
+                let windowInfo = WindowInfo(
+                    windowID: window.windowID,
+                    applicationName: owningApplication.applicationName,
+                    windowTitle: window.title,
+                    frame: window.frame
+                )
+                windowInfos.append(windowInfo)
+            } else {
+                // Fallback for windows without an application
+                let windowInfo = WindowInfo(
+                    windowID: window.windowID,
+                    applicationName: "Unknown",
+                    windowTitle: window.title,
+                    frame: window.frame
+                )
+                windowInfos.append(windowInfo)
+            }
+        }
+
+        return windowInfos.sorted { $0.applicationName < $1.applicationName }
+    }
+
+    /// Get information about a specific display
+    /// - Parameter displayID: The display ID to query (0 for main display)
+    /// - Returns: DisplayInfo for the specified display
+    /// - Throws: CaptureError if the display is not found
+    func getDisplayInfo(displayID: CGDirectDisplayID = 0) async throws -> DisplayInfo {
+        let targetDisplayID = displayID == 0 ? CGMainDisplayID() : displayID
+
+        let displays = try await discoverDisplays()
+
+        guard let displayInfo = displays.first(where: { $0.displayID == targetDisplayID }) else {
+            throw CaptureError.displayNotFound(targetDisplayID)
+        }
+
+        return displayInfo
+    }
 
     /// Start screen capture with the given configuration
     /// - Parameter config: Recording configuration including region, frame rate, and display
@@ -238,8 +350,12 @@ final class ScreenCaptureService: NSObject {
     /// Create content filter for capturing displays
     private func createContentFilter(for displayID: CGDirectDisplayID) async throws -> SCContentFilter {
         // Get available displays
-        let availableDisplays = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            .displays
+        let shareableContent = try await getShareableContent()
+        let availableDisplays = shareableContent.displays
+
+        guard !availableDisplays.isEmpty else {
+            throw CaptureError.noDisplaysFound
+        }
 
         // Find the target display
         let targetDisplay: SCDisplay
@@ -253,6 +369,43 @@ final class ScreenCaptureService: NSObject {
 
         // Create filter that captures the display excluding windows
         return SCContentFilter(display: targetDisplay, excludingWindows: [])
+    }
+
+    /// Get shareable content with error handling
+    private func getShareableContent() async throws -> SCShareableContent {
+        do {
+            return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        } catch {
+            throw CaptureError.shareableContentUnavailable
+        }
+    }
+
+    /// Get a human-readable name for a display
+    private func displayName(for display: SCDisplay) -> String {
+        // Get the display's width and height
+        let width = display.width
+        let height = display.height
+
+        // Get the display's screen size (e.g., 27" for 2560x1440)
+        let diagonal = sqrt(Double(width * width + height * height))
+        let sizeInInches = Int(diagonal / 163.6) // Approximate DPI conversion
+
+        // Try to get the NSScreen for this display to check for Retina
+        let screens = NSScreen.screens
+        let isRetina = screens.contains { screen in
+            guard let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return false
+            }
+            return screenNumber.uint32Value == display.displayID && screen.backingScaleFactor > 1.5
+        }
+
+        if isRetina {
+            return "Retina Display \(width)x\(height)"
+        } else if sizeInInches > 0 {
+            return "Display \(width)x\(height) (\(sizeInInches)\")"
+        } else {
+            return "Display \(width)x\(height)"
+        }
     }
 
     /// Stop the active stream
