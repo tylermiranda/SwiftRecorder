@@ -1,0 +1,25 @@
+{
+  "active": true,
+  "spec": "003-thumbnail-generation",
+  "state": "building",
+  "subtasks": {
+    "completed": 2,
+    "total": 9,
+    "in_progress": 1,
+    "failed": 0
+  },
+  "phase": {
+    "current": "Thumbnail Generation Service",
+    "id": null,
+    "total": 2
+  },
+  "workers": {
+    "active": 0,
+    "max": 1
+  },
+  "session": {
+    "number": 4,
+    "started_at": "2026-02-07T10:00:18.563194"
+  },
+  "last_update": "2026-02-07T10:07:42.873768"
+}
