@@ -15,8 +15,8 @@ struct ThumbnailCell: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Thumbnail image
-            if let thumbnailPath = screenshot.thumbnailPath,
-               let imageURL = URL(string: thumbnailPath) {
+            if let thumbnailPath = screenshot.thumbnailPath {
+                let imageURL = URL(fileURLWithPath: thumbnailPath)
                 AsyncImage(url: imageURL) { phase in
                     switch phase {
                     case .empty:

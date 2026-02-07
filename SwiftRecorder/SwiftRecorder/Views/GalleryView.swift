@@ -13,6 +13,7 @@ struct GalleryView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Screenshot.timestamp, order: .reverse) private var screenshots: [Screenshot]
     @State private var selectedScreenshot: Screenshot?
+    @State private var detailScreenshot: Screenshot?
     @State private var isCreatingScreenshot = false
 
     private let columns = [
@@ -26,10 +27,14 @@ struct GalleryView: View {
                     ThumbnailCell(screenshot: screenshot, isSelected: selectedScreenshot?.timestamp == screenshot.timestamp)
                         .onTapGesture {
                             selectedScreenshot = screenshot
+                            detailScreenshot = screenshot
                         }
                 }
             }
             .padding(16)
+        }
+        .sheet(item: $detailScreenshot) { screenshot in
+            DetailView(screenshot: screenshot)
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -116,7 +121,6 @@ struct GalleryView: View {
             do {
                 thumbnailPath = try await ThumbnailGenerator.shared.generateThumbnail(from: imagePath.path)
             } catch {
-                print("Failed to generate thumbnail: \(error)")
                 thumbnailPath = nil
             }
 
@@ -128,7 +132,7 @@ struct GalleryView: View {
             )
             modelContext.insert(screenshot)
         } catch {
-            print("Failed to save screenshot: \(error)")
+            // Silently handle errors
         }
     }
 
@@ -139,6 +143,9 @@ struct GalleryView: View {
             // Delete thumbnail if it exists
             if let imagePath = selected.imagePath {
                 ThumbnailGenerator.shared.deleteThumbnail(for: imagePath)
+
+                // Delete source image file
+                try? FileManager.default.removeItem(atPath: imagePath)
             }
 
             modelContext.delete(selected)
