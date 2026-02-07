@@ -3,7 +3,7 @@
   "spec": "004-screen-recording-engine",
   "state": "building",
   "subtasks": {
-    "completed": 19,
+    "completed": 21,
     "total": 27,
     "in_progress": 1,
     "failed": 0
@@ -18,8 +18,8 @@
     "max": 1
   },
   "session": {
-    "number": 21,
+    "number": 23,
     "started_at": "2026-02-07T10:00:24.777349"
   },
-  "last_update": "2026-02-07T10:59:31.499512"
+  "last_update": "2026-02-07T11:04:19.948560"
 }

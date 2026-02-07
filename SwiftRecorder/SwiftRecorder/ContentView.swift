@@ -10,15 +10,7 @@ import SwiftData
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
-    @State private var viewModel: RecordingViewModel
-
-    init() {
-        let recordingManager = RecordingManager(
-            captureService: ScreenCaptureService(),
-            writerService: VideoWriterService()
-        )
-        _viewModel = State(initialValue: RecordingViewModel(recordingManager: recordingManager))
-    }
+    @Environment(RecordingViewModel.self) private var viewModel
 
     var body: some View {
         VStack {
@@ -32,6 +24,13 @@ struct ContentView: View {
 }
 
 #Preview {
-    ContentView()
+    let recordingManager = RecordingManager(
+        captureService: ScreenCaptureService(),
+        writerService: VideoWriterService()
+    )
+    let viewModel = RecordingViewModel(recordingManager: recordingManager)
+
+    return ContentView()
+        .environment(viewModel)
         .modelContainer(for: RecordingSession.self, inMemory: true)
 }
