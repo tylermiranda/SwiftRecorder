@@ -20,6 +20,7 @@ final class RecordingManager {
         case idle
         case starting
         case recording
+        case paused
         case stopping
         case error(RecordingError)
     }
@@ -28,6 +29,7 @@ final class RecordingManager {
         case notReady
         case alreadyRecording
         case notRecording
+        case notPaused
         case invalidConfiguration
         case captureServiceError(Error)
         case writerServiceError(Error)
@@ -42,6 +44,8 @@ final class RecordingManager {
                 return "A recording is already in progress"
             case .notRecording:
                 return "No recording is in progress"
+            case .notPaused:
+                return "Recording is not paused"
             case .invalidConfiguration:
                 return "Invalid recording configuration"
             case .captureServiceError(let error):
@@ -126,7 +130,7 @@ final class RecordingManager {
     func startRecording(config: RecordingConfig, videoSettings: VideoSettings, outputURL: URL? = nil) async throws {
         // Check if we can start a new recording
         switch state {
-        case .starting, .recording, .stopping:
+        case .starting, .recording, .paused, .stopping:
             throw RecordingError.alreadyRecording
         case .idle, .error:
             // Allow starting from idle or error state
@@ -230,8 +234,16 @@ final class RecordingManager {
     /// Stop the current recording session and finalize the output file
     /// - Throws: RecordingError if stopping fails
     func stopRecording() async throws {
-        // Check if we're recording
-        guard case .recording = state else {
+        // Check if we're recording or paused
+        let isRecording: Bool
+        switch state {
+        case .recording, .paused:
+            isRecording = true
+        default:
+            isRecording = false
+        }
+
+        guard isRecording else {
             throw RecordingError.notRecording
         }
 
@@ -328,6 +340,26 @@ final class RecordingManager {
         }
     }
 
+    /// Pause the current recording session
+    /// - Throws: RecordingError if pausing fails
+    func pauseRecording() throws {
+        guard case .recording = state else {
+            throw RecordingError.notRecording
+        }
+
+        updateState(.paused)
+    }
+
+    /// Resume a paused recording session
+    /// - Throws: RecordingError if resuming fails
+    func resumeRecording() throws {
+        guard case .paused = state else {
+            throw RecordingError.notPaused
+        }
+
+        updateState(.recording)
+    }
+
     // MARK: - Private Methods
 
     /// Generate a default output URL for the recording file
@@ -389,7 +421,7 @@ final class RecordingManager {
         // Notify observers
         onSampleBuffer?(sampleBuffer)
 
-        // Forward to writer service if recording
+        // Forward to writer service if recording (not paused)
         if case .recording = state {
             do {
                 try writerService.writeSampleBuffer(sampleBuffer)
@@ -401,6 +433,7 @@ final class RecordingManager {
                 handleError(recordingError)
             }
         }
+        // When paused, we still receive frames from capture but don't write them
     }
 
     /// Handle state changes from the capture service
