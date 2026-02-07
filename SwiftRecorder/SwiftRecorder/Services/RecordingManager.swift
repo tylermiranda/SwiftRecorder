@@ -117,6 +117,95 @@ final class RecordingManager {
 
     // MARK: - Public Methods
 
+    /// Start a new recording session with the specified configuration
+    /// - Parameters:
+    ///   - config: The recording configuration for capture settings
+    ///   - videoSettings: The video encoding settings
+    ///   - outputURL: The URL where the output file should be saved. If nil, a default location is used
+    /// - Throws: RecordingError if recording cannot be started
+    func startRecording(config: RecordingConfig, videoSettings: VideoSettings, outputURL: URL? = nil) async throws {
+        // Check if we can start a new recording
+        switch state {
+        case .starting, .recording, .stopping:
+            throw RecordingError.alreadyRecording
+        case .idle, .error:
+            // Allow starting from idle or error state
+            break
+        }
+
+        // Validate configuration
+        do {
+            try config.validate()
+        } catch {
+            throw RecordingError.invalidConfiguration
+        }
+
+        // Validate video settings
+        do {
+            try videoSettings.validate()
+        } catch {
+            throw RecordingError.invalidConfiguration
+        }
+
+        updateState(.starting)
+
+        // Generate output URL if not provided
+        let fileURL: URL
+        if let providedURL = outputURL {
+            fileURL = providedURL
+        } else {
+            fileURL = generateOutputURL()
+        }
+
+        // Create output directory if needed
+        let directory = fileURL.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: directory.path) {
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                throw RecordingError.fileCreationFailed(fileURL, error)
+            }
+        }
+
+        do {
+            // Start video writer service
+            try await writerService.startWriting(
+                to: fileURL,
+                settings: videoSettings,
+                frameRate: config.frameRate
+            )
+
+            // Start screen capture service
+            try await captureService.startCapture(with: config)
+
+            // Create session data
+            currentSession = SessionData(
+                config: config,
+                videoSettings: videoSettings,
+                fileURL: fileURL,
+                startTime: Date(),
+                frameCount: 0
+            )
+
+            updateState(.recording)
+        } catch {
+            // Clean up on failure
+            currentSession = nil
+
+            let recordingError: RecordingError
+            if let writerError = error as? VideoWriterService.WriterError {
+                recordingError = .writerServiceError(writerError)
+            } else if let captureError = error as? ScreenCaptureService.CaptureError {
+                recordingError = .captureServiceError(captureError)
+            } else {
+                recordingError = .captureServiceError(error)
+            }
+
+            updateState(.error(recordingError))
+            throw recordingError
+        }
+    }
+
     /// Set the model context for persisting recording sessions
     /// - Parameter context: The SwiftData model context
     func setModelContext(_ context: ModelContext) {
@@ -139,6 +228,32 @@ final class RecordingManager {
     }
 
     // MARK: - Private Methods
+
+    /// Generate a default output URL for the recording file
+    /// - Returns: A URL in the user's Movies directory with a timestamped filename
+    private func generateOutputURL() -> URL {
+        let dateFormatter = DateFormatter()
+        dateFormatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let timestamp = dateFormatter.string(from: Date())
+
+        let filename = "Screen_Recording_\(timestamp).mp4"
+
+        // Use user's Movies directory
+        if let moviesURL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first {
+            let recordingsURL = moviesURL.appendingPathComponent("SwiftRecorder", isDirectory: true)
+            return recordingsURL.appendingPathComponent(filename)
+        }
+
+        // Fallback to Documents directory
+        if let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let recordingsURL = documentsURL.appendingPathComponent("SwiftRecorder", isDirectory: true)
+            return recordingsURL.appendingPathComponent(filename)
+        }
+
+        // Last resort: temporary directory
+        let tempURL = FileManager.default.temporaryDirectory
+        return tempURL.appendingPathComponent(filename)
+    }
 
     /// Setup callbacks for the capture and writer services
     private func setupServiceCallbacks() {
