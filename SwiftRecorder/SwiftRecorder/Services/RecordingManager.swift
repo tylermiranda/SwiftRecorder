@@ -1,0 +1,247 @@
+//
+//  RecordingManager.swift
+//  SwiftRecorder
+//
+//  Created by Tyler Miranda on 2/7/26.
+//
+
+import Foundation
+import CoreMedia
+import CoreGraphics
+import SwiftData
+
+/// Manager for coordinating screen capture and video writing services
+@MainActor
+final class RecordingManager {
+
+    // MARK: - Types
+
+    enum RecordingState {
+        case idle
+        case starting
+        case recording
+        case stopping
+        case error(RecordingError)
+    }
+
+    enum RecordingError: Error, LocalizedError {
+        case notReady
+        case alreadyRecording
+        case notRecording
+        case invalidConfiguration
+        case captureServiceError(Error)
+        case writerServiceError(Error)
+        case fileCreationFailed(URL, Error)
+        case sessionPersistenceFailed(Error)
+
+        var errorDescription: String? {
+            switch self {
+            case .notReady:
+                return "Recording manager is not ready"
+            case .alreadyRecording:
+                return "A recording is already in progress"
+            case .notRecording:
+                return "No recording is in progress"
+            case .invalidConfiguration:
+                return "Invalid recording configuration"
+            case .captureServiceError(let error):
+                return "Screen capture error: \(error.localizedDescription)"
+            case .writerServiceError(let error):
+                return "Video writer error: \(error.localizedDescription)"
+            case .fileCreationFailed(let url, let error):
+                return "Failed to create file at \(url.path): \(error.localizedDescription)"
+            case .sessionPersistenceFailed(let error):
+                return "Failed to save recording session: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: - Properties
+
+    private(set) var state: RecordingState = .idle
+
+    /// Screen capture service for capturing screen content
+    private let captureService: ScreenCaptureService
+
+    /// Video writer service for encoding and writing video files
+    private let writerService: VideoWriterService
+
+    /// Current recording session data
+    private var currentSession: SessionData?
+
+    /// Model context for persisting recording sessions
+    private var modelContext: ModelContext?
+
+    /// Data for the current recording session
+    private struct SessionData {
+        let config: RecordingConfig
+        let videoSettings: VideoSettings
+        let fileURL: URL
+        var startTime: Date
+        var frameCount: Int
+    }
+
+    // MARK: - Callbacks
+
+    /// Called when video sample buffers are received from screen capture
+    var onSampleBuffer: ((CMSampleBuffer) -> Void)?
+
+    /// Called when the recording state changes
+    var onStateChanged: ((RecordingState) -> Void)?
+
+    /// Called when an error occurs
+    var onError: ((Error) -> Void)?
+
+    /// Called when a recording session completes successfully
+    var onSessionCompleted: ((RecordingSession) -> Void)?
+
+    // MARK: - Initialization
+
+    /// Create a new recording manager
+    /// - Parameters:
+    ///   - captureService: The screen capture service to use
+    ///   - writerService: The video writer service to use
+    init(captureService: ScreenCaptureService, writerService: VideoWriterService) {
+        self.captureService = captureService
+        self.writerService = writerService
+
+        setupServiceCallbacks()
+    }
+
+    /// Convenience initializer that creates default services
+    convenience init() {
+        let captureService = ScreenCaptureService()
+        let writerService = VideoWriterService()
+        self.init(captureService: captureService, writerService: writerService)
+    }
+
+    // MARK: - Public Methods
+
+    /// Set the model context for persisting recording sessions
+    /// - Parameter context: The SwiftData model context
+    func setModelContext(_ context: ModelContext) {
+        self.modelContext = context
+    }
+
+    /// Get the current recording session info
+    /// - Returns: Tuple containing file URL, start time, and frame count, or nil if not recording
+    var currentSessionInfo: (fileURL: URL, startTime: Date, frameCount: Int)? {
+        guard let session = currentSession else {
+            return nil
+        }
+        return (session.fileURL, session.startTime, session.frameCount)
+    }
+
+    /// Get the current recording state
+    /// - Returns: The current state
+    var currentState: RecordingState {
+        return state
+    }
+
+    // MARK: - Private Methods
+
+    /// Setup callbacks for the capture and writer services
+    private func setupServiceCallbacks() {
+        // Handle sample buffers from capture service
+        captureService.onSampleBuffer = { [weak self] sampleBuffer in
+            self?.handleSampleBuffer(sampleBuffer)
+        }
+
+        // Handle capture service state changes
+        captureService.onStateChanged = { [weak self] captureState in
+            self?.handleCaptureStateChanged(captureState)
+        }
+
+        // Handle capture service errors
+        captureService.onError = { [weak self] error in
+            self?.handleCaptureServiceError(error)
+        }
+
+        // Handle writer service state changes
+        writerService.onStateChanged = { [weak self] writerState in
+            self?.handleWriterStateChanged(writerState)
+        }
+
+        // Handle writer service errors
+        writerService.onError = { [weak self] error in
+            self?.handleWriterServiceError(error)
+        }
+    }
+
+    /// Handle incoming sample buffers from screen capture
+    private func handleSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
+        // Notify observers
+        onSampleBuffer?(sampleBuffer)
+
+        // Forward to writer service if recording
+        if case .recording = state {
+            do {
+                try writerService.writeSampleBuffer(sampleBuffer)
+
+                // Update frame count
+                currentSession?.frameCount += 1
+            } catch {
+                let recordingError = RecordingError.writerServiceError(error)
+                handleError(recordingError)
+            }
+        }
+    }
+
+    /// Handle state changes from the capture service
+    private func handleCaptureStateChanged(_ captureState: ScreenCaptureService.CaptureState) {
+        switch captureState {
+        case .idle:
+            break // Capture stopped normally
+        case .starting:
+            break // Capture is starting
+        case .recording:
+            break // Capture is active
+        case .stopping:
+            break // Capture is stopping
+        case .error(let error):
+            let recordingError = RecordingError.captureServiceError(error)
+            handleError(recordingError)
+        }
+    }
+
+    /// Handle errors from the capture service
+    private func handleCaptureServiceError(_ error: Error) {
+        let recordingError = RecordingError.captureServiceError(error)
+        handleError(recordingError)
+    }
+
+    /// Handle state changes from the writer service
+    private func handleWriterStateChanged(_ writerState: VideoWriterService.WriterState) {
+        switch writerState {
+        case .idle:
+            break // Writer stopped normally
+        case .starting:
+            break // Writer is starting
+        case .writing:
+            break // Writer is active
+        case .finalizing:
+            break // Writer is finalizing
+        case .error(let error):
+            let recordingError = RecordingError.writerServiceError(error)
+            handleError(recordingError)
+        }
+    }
+
+    /// Handle errors from the writer service
+    private func handleWriterServiceError(_ error: Error) {
+        let recordingError = RecordingError.writerServiceError(error)
+        handleError(recordingError)
+    }
+
+    /// Handle errors and update state
+    private func handleError(_ error: RecordingError) {
+        updateState(.error(error))
+        onError?(error)
+    }
+
+    /// Update state and notify observers
+    private func updateState(_ newState: RecordingState) {
+        state = newState
+        onStateChanged?(newState)
+    }
+}
