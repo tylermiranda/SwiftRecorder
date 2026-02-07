@@ -3,23 +3,23 @@
   "spec": "004-screen-recording-engine",
   "state": "building",
   "subtasks": {
-    "completed": 22,
-    "total": 27,
-    "in_progress": 1,
+    "completed": 24,
+    "total": 29,
+    "in_progress": 0,
     "failed": 0
   },
   "phase": {
     "current": "Integration & Testing",
-    "id": null,
+    "id": "subtask-6-2",
     "total": 5
   },
   "workers": {
-    "active": 0,
+    "active": 1,
     "max": 1
   },
   "session": {
-    "number": 24,
-    "started_at": "2026-02-07T10:00:24.777349"
+    "number": 26,
+    "started_at": "2026-02-07T11:09:00.000000"
   },
-  "last_update": "2026-02-07T11:06:37.584946"
+  "last_update": "2026-02-07T19:09:00.000000"
 }
