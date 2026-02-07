@@ -227,6 +227,107 @@ final class RecordingManager {
         return state
     }
 
+    /// Stop the current recording session and finalize the output file
+    /// - Throws: RecordingError if stopping fails
+    func stopRecording() async throws {
+        // Check if we're recording
+        guard case .recording = state else {
+            throw RecordingError.notRecording
+        }
+
+        // Guard current session exists
+        guard let session = currentSession else {
+            throw RecordingError.notRecording
+        }
+
+        updateState(.stopping)
+
+        do {
+            // Stop screen capture first (no more frames incoming)
+            await captureService.stopCapture()
+
+            // Stop video writer and finalize file
+            try await writerService.stopWriting()
+
+            // Calculate final statistics
+            let endTime = Date()
+            let duration = endTime.timeIntervalSince(session.startTime)
+
+            // Get file size
+            let fileSize: Int64
+            if FileManager.default.fileExists(atPath: session.fileURL.path) {
+                if let attributes = try? FileManager.default.attributesOfItem(atPath: session.fileURL.path),
+                   let fileSizeValue = attributes[.size] as? Int64 {
+                    fileSize = fileSizeValue
+                } else {
+                    fileSize = 0
+                }
+            } else {
+                fileSize = 0
+            }
+
+            // Get dimensions from video settings or capture config
+            let width: Int
+            let height: Int
+            if let region = session.config.region {
+                width = Int(region.width)
+                height = Int(region.height)
+            } else {
+                // Get display bounds
+                width = session.videoSettings.width
+                height = session.videoSettings.height
+            }
+
+            // Create recording session model
+            let recordingSession = RecordingSession(
+                startTime: session.startTime,
+                endTime: endTime,
+                duration: duration,
+                filePath: session.fileURL.path,
+                frameRate: session.config.frameRate,
+                width: width,
+                height: height,
+                fileSize: fileSize
+            )
+
+            // Persist to SwiftData if context is available
+            if let context = modelContext {
+                do {
+                    context.insert(recordingSession)
+                    try context.save()
+                } catch {
+                    throw RecordingError.sessionPersistenceFailed(error)
+                }
+            }
+
+            // Notify observers
+            onSessionCompleted?(recordingSession)
+
+            // Clear current session
+            currentSession = nil
+
+            updateState(.idle)
+        } catch {
+            // Clean up on failure
+            let recordingError: RecordingError
+            if let writerError = error as? VideoWriterService.WriterError {
+                recordingError = .writerServiceError(writerError)
+            } else if let captureError = error as? ScreenCaptureService.CaptureError {
+                recordingError = .captureServiceError(captureError)
+            } else if let existingRecordingError = error as? RecordingError {
+                recordingError = existingRecordingError
+            } else {
+                recordingError = .writerServiceError(error)
+            }
+
+            // Still clear session on error
+            currentSession = nil
+
+            updateState(.error(recordingError))
+            throw recordingError
+        }
+    }
+
     // MARK: - Private Methods
 
     /// Generate a default output URL for the recording file
